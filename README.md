@@ -7,6 +7,13 @@ cloud API. Unofficial, reverse engineered from the mobile app. No dependencies.
 go get github.com/PanterSoft/iAqualink_go
 ```
 
+## Supported devices
+
+| `DeviceType` | Product | Status |
+|---|---|---|
+| `zs500` | Zodiac ZS500 / Z550iQ pool heat pump | Supported — full control via `heatpump` |
+| anything else | all other iAqualink equipment (pumps, chlorinators, robots …) | Listed by `ListDevices`, but `heatpump.New` rejects it with `ErrUnsupportedDevice` |
+
 ## Library
 
 ```go
