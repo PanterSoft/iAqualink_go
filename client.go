@@ -1,19 +1,18 @@
 // Package iaqualink provides a Go client library for the iAqualink / Zodiac
-// cloud APIs, enabling monitoring and control of pool/spa systems and robot
-// cleaners.
+// cloud APIs, scoped to Zodiac pool heat pumps (DeviceType "zs500").
 //
 // # Quick start
 //
 //	c, err := iaqualink.NewClient(ctx, "user@example.com", "password")
 //	devices, err := c.ListDevices(ctx)
-//	// pick a device, then open it via the robot package:
-//	//   r, err := robot.Open(devices[0], c.Session())
+//	// pick a zs500 device, then control it via the heatpump package:
+//	//   h, err := heatpump.New(devices[0], c.Session())
 //
 // # Token refresh
 //
 // The OAuth ID token expires after roughly one hour. The Session refreshes
 // itself whenever a token is needed, so the same *Session can be handed to
-// long-lived robot or pool objects without manual token management.
+// long-lived heatpump objects without manual token management.
 //
 // A session can be persisted with json.Marshal and restored later with
 // SessionFromJSON + NewClientFromSession, so users don't have to re-enter

@@ -1,20 +1,16 @@
 // Command iaqualinkctl exercises the library end to end: log in, discover
-// devices, read state and send control commands.
+// devices, read heat pump state and send control commands.
 //
 //	iaqualinkctl login              # IAQUALINK_EMAIL / IAQUALINK_PASSWORD, or -email/-password
 //	iaqualinkctl devices
 //	iaqualinkctl status  <serial>
-//	iaqualinkctl set-temp <serial> <celsius>       # zs500 heat pumps
+//	iaqualinkctl set-temp <serial> <celsius>
 //	iaqualinkctl mode    <serial> eco|smart|boost
 //	iaqualinkctl cooling <serial> on|off           # allow active cooling
 //	iaqualinkctl on|off  <serial>
-//	iaqualinkctl start   <serial>
-//	iaqualinkctl stop    <serial>
 //	iaqualinkctl shadow  <serial>   # raw shadow JSON (reverse engineering)
 //	iaqualinkctl diff    <serial> [seconds]  # poll and print only what changes
 //	iaqualinkctl features <serial>
-//	iaqualinkctl watch   <serial>   # stream WebSocket events
-//	iaqualinkctl raw     <serial> <command> [params]
 //
 // Credentials come from IAQUALINK_EMAIL / IAQUALINK_PASSWORD, which are read
 // from a .env file in the working directory when present. The session is
@@ -37,11 +33,7 @@ import (
 
 	iaqualink "github.com/PanterSoft/iAqualink_go"
 	"github.com/PanterSoft/iAqualink_go/heatpump"
-	"github.com/PanterSoft/iAqualink_go/internal/hexcmd"
-	"github.com/PanterSoft/iAqualink_go/internal/iarapi"
-	"github.com/PanterSoft/iAqualink_go/internal/ws"
 	"github.com/PanterSoft/iAqualink_go/internal/zodiacapi"
-	"github.com/PanterSoft/iAqualink_go/robot"
 )
 
 func main() {
@@ -57,7 +49,7 @@ func run() error {
 
 	args := os.Args[1:]
 	if len(args) == 0 {
-		return fmt.Errorf("usage: iaqualinkctl <login|devices|status|set-temp|mode|cooling|on|off|shadow|diff|features|watch|raw> [args]")
+		return fmt.Errorf("usage: iaqualinkctl <login|devices|status|set-temp|mode|cooling|on|off|shadow|diff|features> [args]")
 	}
 	cmd, args := args[0], args[1:]
 
@@ -76,8 +68,7 @@ func run() error {
 	switch cmd {
 	case "devices":
 		return listDevices(ctx, s)
-	case "status", "start", "stop", "shadow", "diff", "features", "watch", "raw",
-		"set-temp", "mode", "cooling", "on", "off":
+	case "status", "shadow", "diff", "features", "set-temp", "mode", "cooling", "on", "off":
 		if len(args) == 0 {
 			return fmt.Errorf("%s: need a device serial (see `iaqualinkctl devices`)", cmd)
 		}
@@ -218,6 +209,9 @@ func findDevice(ctx context.Context, s *iaqualink.Session, serial string) (iaqua
 }
 
 func deviceCmd(ctx context.Context, s *iaqualink.Session, info iaqualink.DeviceInfo, cmd string, args []string) error {
+	if info.DeviceType != iaqualink.DeviceTypeZS500 {
+		return fmt.Errorf("%s: only zs500 heat pumps are supported, got %q", cmd, info.DeviceType)
+	}
 	switch cmd {
 	case "shadow":
 		sh, err := readShadow(ctx, s, info)
@@ -245,87 +239,19 @@ func deviceCmd(ctx context.Context, s *iaqualink.Session, info iaqualink.DeviceI
 			return err
 		}
 		return dump(f)
-
-	case "raw":
-		if len(args) == 0 {
-			return fmt.Errorf("raw: need a command (e.g. 0A11)")
-		}
-		params := hexcmd.CommandParams(args[0], 800)
-		if len(args) > 1 {
-			params = args[1]
-		}
-		resp, err := iarapi.New().ExecuteCommand(ctx,
-			info.SerialNumber, s.UserID, s.AuthenticationToken, args[0], params)
-		if err != nil {
-			return err
-		}
-		return dump(resp)
-
-	case "watch":
-		// Subscribing is device-type agnostic, so this works for device types
-		// the typed robot API does not cover.
-		tok, err := s.Token(ctx)
-		if err != nil {
-			return err
-		}
-		wsc := &ws.Client{}
-		if err := wsc.Connect(ctx, tok); err != nil {
-			return err
-		}
-		defer wsc.Close()
-		if err := wsc.Subscribe(ctx, s.UserID, info.SerialNumber); err != nil {
-			return err
-		}
-		return wsc.ReadLoop(ctx, func(e *ws.Envelope) error { return dump(e) })
 	}
 
-	if info.DeviceType == iaqualink.DeviceTypeZS500 {
-		return heatPumpCmd(ctx, s, info, cmd, args)
-	}
-
-	// status / start / stop go through the typed robot API.
-	r, err := robot.Open(info, s)
-	if err != nil {
-		return err
-	}
-	switch cmd {
-	case "start":
-		return r.Start(ctx)
-	case "stop":
-		return r.Stop(ctx)
-	case "status":
-		switch t := r.(type) {
-		case *robot.I2DRobot:
-			st, err := t.GetStatus(ctx)
-			if err != nil {
-				return err
-			}
-			fmt.Printf("state=%s error=%s mode=%s canister_full=%t minutes_left=%d uptime=%dm runtime=%dm\n",
-				st.State, st.Error, st.CleaningMode, st.CanisterFull, st.MinutesLeft, st.UptimeMinutes, st.RuntimeMinutes)
-			return nil
-		case *robot.CycloneXT:
-			st, err := t.GetState(ctx)
-			if err != nil {
-				return err
-			}
-			return dump(st)
-		}
-	}
-	return fmt.Errorf("%s: not supported for device type %q", cmd, info.DeviceType)
+	return heatPumpCmd(ctx, s, info, cmd, args)
 }
 
-// readShadow fetches the device shadow from whichever route the device type
-// is served on: zs500 rejects v2 with "missing signature", robots need v2.
+// readShadow fetches the device shadow. zs500 is served by the v1 route; v2
+// answers "missing signature" for this family.
 func readShadow(ctx context.Context, s *iaqualink.Session, info iaqualink.DeviceInfo) (*zodiacapi.ShadowState, error) {
 	tok, err := s.Token(ctx)
 	if err != nil {
 		return nil, err
 	}
-	c := zodiacapi.New()
-	if info.DeviceType == iaqualink.DeviceTypeZS500 {
-		return c.GetShadowV1(ctx, tok, info.SerialNumber)
-	}
-	return c.GetShadow(ctx, tok, info.SerialNumber)
+	return zodiacapi.New().GetShadowV1(ctx, tok, info.SerialNumber)
 }
 
 // diffLoop polls the shadow and prints only fields whose value changed, so an
@@ -507,7 +433,7 @@ func heatPumpCmd(ctx context.Context, s *iaqualink.Session, info iaqualink.Devic
 		fmt.Printf("setpoint requested: %.1f\u00b0C\n", c)
 		return nil
 	}
-	return fmt.Errorf("%s: not supported for heat pumps (try status, set-temp, shadow)", cmd)
+	return fmt.Errorf("%s: not a heat pump command (try status, set-temp, mode, cooling, on, off, shadow, diff, features)", cmd)
 }
 
 func onOff(b bool) string {

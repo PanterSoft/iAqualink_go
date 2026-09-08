@@ -1,7 +1,7 @@
 # iAqualink_go
 
-Go client for the iAqualink / Zodiac cloud APIs — monitor and control pool heat
-pumps and robot cleaners. Unofficial, reverse engineered from the mobile app.
+Go client for Zodiac pool **heat pumps** (`zs500` / Z550iQ) on the iAqualink
+cloud API. Unofficial, reverse engineered from the mobile app. No dependencies.
 
 ```
 go get github.com/PanterSoft/iAqualink_go
@@ -13,12 +13,12 @@ go get github.com/PanterSoft/iAqualink_go
 c, err := iaqualink.NewClient(ctx, email, password)
 devices, err := c.ListDevices(ctx)
 
-h, err := heatpump.New(devices[0], c.Session())   // zs500
-st, err := h.GetState(ctx)                        // st.WaterTemp, st.Mode, …
-h.SetTargetTemperature(ctx, 28.5)
+h, err := heatpump.New(devices[0], c.Session())   // zs500 only
+st, err := h.GetState(ctx)                        // st.WaterTemp, st.Mode, st.Activity, …
 
-r, err := robot.Open(devices[1], c.Session())     // i2d_robot / cyclonext
-r.Start(ctx)
+h.SetTargetTemperature(ctx, 28.5)
+h.SetMode(ctx, heatpump.ModeBoost)                // Boost | Eco | Smart
+h.SetPower(ctx, false)
 ```
 
 The OAuth token expires after ~1 hour; `Session` refreshes itself on every token
@@ -26,15 +26,21 @@ read, so a `*Session` can be held for the lifetime of the program. Persist it
 with `json.Marshal` and restore with `SessionFromJSON` to skip re-entering the
 password.
 
-## Supported devices
+`ListDevices` returns everything on the account; anything whose `DeviceType` is
+not `zs500` is not handled here and `heatpump.New` rejects it with
+`ErrUnsupportedDevice`.
 
-| DeviceType  | Hardware                        | Package    | Status                        |
-|-------------|---------------------------------|------------|-------------------------------|
-| `zs500`     | Zodiac Z550iQ / ZS500 heat pump | `heatpump` | power, mode, setpoint, cooling |
-| `cyclonext` | Zodiac Voyager robot            | `robot`    | state, start/stop, WS stream  |
-| `i2d_robot` | Polaris IQ robot                | `robot`    | status, start/stop, lift, move |
-| `aqd`       | Jandy AquaLink controller       | `pool`     | raw commands only             |
-| `exo`       | Chlorinator                     | —          | not implemented               |
+### Limits worth knowing
+
+- **No power measurement.** The shadow exposes no watts — `CompressorSpeed` and
+  `FanRPM` are the only load proxies. Consumption per stage is meant to be
+  supplied by the user (or read from a separate meter) at the evcc layer.
+- **No push.** zs500 does not stream over the Zodiac WebSocket; poll `GetState`.
+  The API rate-limits below roughly one request per 10 s.
+- **Compressor protection.** Powering off coasts the compressor down over ~70 s.
+  Do not switch a running unit off and straight back on.
+- The setpoint has a 2 °C hysteresis window, so a small write may change nothing
+  observable. Confirm by reading `TargetTemp` back, not by watching `Activity`.
 
 ## CLI
 
@@ -47,23 +53,22 @@ iaqualinkctl devices
 iaqualinkctl status  <serial>
 iaqualinkctl set-temp <serial> 28.5
 iaqualinkctl mode    <serial> eco|smart|boost
+iaqualinkctl cooling <serial> on|off
 iaqualinkctl on|off  <serial>
-iaqualinkctl start|stop <serial>
 ```
 
 Reverse-engineering aids: `shadow` (raw JSON), `diff <serial> [seconds]` (poll
-and print only what changed), `features`, `watch` (WebSocket stream), `raw
-<serial> <command> [params]`.
-
-`cmd/capture` pretty-prints a mitmproxy HAR/dump of app traffic with decoded
-payloads and redacted credentials.
+and print only what changed), `features`.
 
 ## Contributing
 
-Large parts of the protocol are still guesses. See
+Parts of the protocol are still guesses. See
 [REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md) for what is known, how it was
 established, and the capture workflow. `ErrUnknownResponse` means the API
 returned something this library does not model — capture it and open an issue.
+
+Most wanted: a power or current field anywhere in the `hp_0` block. `diff` is
+the tool for finding it.
 
 ## Disclaimer
 

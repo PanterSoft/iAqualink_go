@@ -105,14 +105,6 @@ func (c *Client) GetShadowV1(ctx context.Context, idToken, deviceSerial string) 
 	return &out, nil
 }
 
-func (c *Client) GetShadow(ctx context.Context, idToken, deviceSerial string) (*ShadowState, error) {
-	var out ShadowState
-	if err := c.get(ctx, fmt.Sprintf("/devices/v2/%s/shadow", deviceSerial), idToken, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
 // SetShadowRequest updates desired state. The state field should match the
 // device's equipment schema: {"state": {"desired": {"equipment": {...}}}}
 func (c *Client) SetShadow(ctx context.Context, idToken, deviceSerial string, desiredState map[string]any) (*ShadowState, error) {
@@ -134,35 +126,6 @@ type FeaturesResponse struct {
 func (c *Client) GetFeatures(ctx context.Context, idToken, deviceSerial string) (*FeaturesResponse, error) {
 	var out FeaturesResponse
 	if err := c.get(ctx, fmt.Sprintf("/devices/v2/%s/features", deviceSerial), idToken, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// OTAResponse describes whether the device has a firmware update available.
-type OTAResponse struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (c *Client) CheckOTA(ctx context.Context, idToken, deviceSerial, deviceType string) (*OTAResponse, error) {
-	body := map[string]string{"deviceType": deviceType, "forceOTA": "true"}
-	var out OTAResponse
-	if err := c.post(ctx, fmt.Sprintf("/devices/v1/%s/ota", deviceSerial), idToken, body, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// SiteResponse holds timezone information for the device's site.
-type SiteResponse struct {
-	DaylightSavings int    `json:"daylight_savings"`
-	TimeZone        string `json:"time_zone"`
-}
-
-func (c *Client) GetSite(ctx context.Context, idToken, deviceSerial string) (*SiteResponse, error) {
-	var out SiteResponse
-	if err := c.get(ctx, fmt.Sprintf("/devices/v2/%s/site", deviceSerial), idToken, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

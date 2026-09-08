@@ -12,12 +12,9 @@ import (
 var iarBase = iarapi.DefaultBase
 
 // DeviceType constants for known device families.
-const (
-	DeviceTypeCycloneXT = "cyclonext" // Zodiac Voyager and similar robot cleaners
-	DeviceTypeI2DRobot  = "i2d_robot" // Polaris IQ series robot cleaners
-	DeviceTypeEXO       = "exo"       // Chlorinator
-	DeviceTypeZS500     = "zs500"     // Zodiac Z550iQ / ZS500 series heat pump
-)
+// The account may also report robots ("cyclonext", "i2d_robot") and
+// chlorinators ("exo"); this library ignores them.
+const DeviceTypeZS500 = "zs500" // Zodiac Z550iQ / ZS500 series heat pump
 
 // DeviceInfo holds metadata about a registered device.
 type DeviceInfo struct {

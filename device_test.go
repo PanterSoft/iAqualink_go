@@ -21,7 +21,7 @@ func TestListDevicesSendsCredentialsAndDecodes(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[
-			{"id":1,"serial_number":"ABC123","name":"Pool Robot","device_type":"cyclonext","firmware_version":"1.2.3"},
+			{"id":1,"serial_number":"ABC123","name":"Heat Pump","device_type":"zs500","firmware_version":"1.2.3"},
 			{"id":2,"serial_number":"DEF456","name":"Polaris","device_type":"i2d_robot"}
 		]`))
 	}))
@@ -45,7 +45,7 @@ func TestListDevicesSendsCredentialsAndDecodes(t *testing.T) {
 	if len(devices) != 2 {
 		t.Fatalf("got %d devices, want 2", len(devices))
 	}
-	if devices[0].SerialNumber != "ABC123" || devices[0].DeviceType != DeviceTypeCycloneXT {
+	if devices[0].SerialNumber != "ABC123" || devices[0].DeviceType != DeviceTypeZS500 {
 		t.Errorf("device 0 = %+v", devices[0])
 	}
 	if devices[0].FirmwareVersion == nil || *devices[0].FirmwareVersion != "1.2.3" {

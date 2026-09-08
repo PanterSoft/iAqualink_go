@@ -73,24 +73,6 @@ type CommandResponse struct {
 // raw hex response string. Use hexcmd to decode the response.
 //
 // Known commands: see hexcmd.Command* constants.
-func (c *Client) ExecuteCommand(ctx context.Context, deviceSerial, userID, authToken, command, params string) (*CommandResponse, error) {
-	q := url.Values{
-		"api_key":              {APIKey},
-		"authentication_token": {authToken},
-		"user_id":              {userID},
-		"command":              {command},
-		"params":               {params},
-	}
-	var out CommandResponse
-	path := fmt.Sprintf("/devices/%s/execute_read_command.json", deviceSerial)
-	if err := c.get(ctx, path, q, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// --- transport helpers ---
-
 func (c *Client) base() string {
 	if c.Base != "" {
 		return c.Base
