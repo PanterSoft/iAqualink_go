@@ -40,10 +40,10 @@ type LoginRequest struct {
 
 // LoginResponse is the relevant subset of the login response.
 type LoginResponse struct {
-	AuthenticationToken string `json:"authentication_token"`
-	Email               string `json:"email"`
+	AuthenticationToken string          `json:"authentication_token"`
+	Email               string          `json:"email"`
 	ID                  json.RawMessage `json:"id"` // string or number
-	SessionID           string `json:"session_id"`
+	SessionID           string          `json:"session_id"`
 	CognitoPool         struct {
 		AppClientID string `json:"appClientId"`
 		PoolID      string `json:"poolId"`
@@ -92,6 +92,17 @@ type ShadowState struct {
 	State    json.RawMessage `json:"state"`
 	Metadata json.RawMessage `json:"metadata"`
 	Version  int             `json:"version"`
+}
+
+// GetShadowV1 reads the shadow from the v1 route. Newer device families
+// (e.g. "zs500" heat pumps) reject v2 with "missing signature" and are only
+// readable here; cyclonext robots use GetShadow (v2).
+func (c *Client) GetShadowV1(ctx context.Context, idToken, deviceSerial string) (*ShadowState, error) {
+	var out ShadowState
+	if err := c.get(ctx, fmt.Sprintf("/devices/v1/%s/shadow", deviceSerial), idToken, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (c *Client) GetShadow(ctx context.Context, idToken, deviceSerial string) (*ShadowState, error) {

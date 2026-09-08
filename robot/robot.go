@@ -84,6 +84,9 @@ func NewI2DRobot(info iaqualink.DeviceInfo, s *iaqualink.Session) (*I2DRobot, er
 	if info.DeviceType != iaqualink.DeviceTypeI2DRobot {
 		return nil, fmt.Errorf("%w: %q", iaqualink.ErrUnsupportedDevice, info.DeviceType)
 	}
+	if s == nil {
+		return nil, iaqualink.ErrNotAuthenticated
+	}
 	return &I2DRobot{info: info, session: s, api: iarapi.New(), cmdTimeout: 800}, nil
 }
 
@@ -180,6 +183,9 @@ func NewCycloneXT(info iaqualink.DeviceInfo, s *iaqualink.Session) (*CycloneXT, 
 	if info.DeviceType != iaqualink.DeviceTypeCycloneXT {
 		return nil, fmt.Errorf("%w: %q", iaqualink.ErrUnsupportedDevice, info.DeviceType)
 	}
+	if s == nil {
+		return nil, iaqualink.ErrNotAuthenticated
+	}
 	return &CycloneXT{info: info, session: s, zapi: zodiacapi.New()}, nil
 }
 
@@ -188,16 +194,16 @@ func (r *CycloneXT) Info() iaqualink.DeviceInfo { return r.info }
 // CycloneState is the decoded equipment state for the "robot.1" key in the
 // Zodiac device shadow. Fields match what the app displays.
 type CycloneState struct {
-	Mode          int            `json:"mode"`      // 0=idle, 1=running
-	Direction     int            `json:"direction"` // undocumented
-	Cycle         int            `json:"cycle"`     // cleaning program index
-	CycleStart    time.Time      `json:"-"`         // decoded from cycleStartTime (unix)
-	CanisterFull  bool           `json:"-"`         // decoded from canister field
-	TotalRuntime  int            `json:"totRunTime"` // total runtime in minutes
-	FirmwareVer   string         `json:"vr"`
-	EquipmentID   string         `json:"equipmentId"`
-	Errors        CycloneErrors  `json:"errors"`
-	Durations     map[string]int `json:"durations"`
+	Mode         int            `json:"mode"`       // 0=idle, 1=running
+	Direction    int            `json:"direction"`  // undocumented
+	Cycle        int            `json:"cycle"`      // cleaning program index
+	CycleStart   time.Time      `json:"-"`          // decoded from cycleStartTime (unix)
+	CanisterFull bool           `json:"-"`          // decoded from canister field
+	TotalRuntime int            `json:"totRunTime"` // total runtime in minutes
+	FirmwareVer  string         `json:"vr"`
+	EquipmentID  string         `json:"equipmentId"`
+	Errors       CycloneErrors  `json:"errors"`
+	Durations    map[string]int `json:"durations"`
 }
 
 // CycloneErrors holds the last error reported by the device.
@@ -207,14 +213,14 @@ type CycloneErrors struct {
 }
 
 type rawCycloneState struct {
-	Mode           int            `json:"mode"`
-	Direction      int            `json:"direction"`
-	Cycle          int            `json:"cycle"`
-	CycleStartTime int64          `json:"cycleStartTime"`
-	Canister       int            `json:"canister"`
-	TotRunTime     int            `json:"totRunTime"`
-	Vr             string         `json:"vr"`
-	EquipmentID    string         `json:"equipmentId"`
+	Mode           int    `json:"mode"`
+	Direction      int    `json:"direction"`
+	Cycle          int    `json:"cycle"`
+	CycleStartTime int64  `json:"cycleStartTime"`
+	Canister       int    `json:"canister"`
+	TotRunTime     int    `json:"totRunTime"`
+	Vr             string `json:"vr"`
+	EquipmentID    string `json:"equipmentId"`
 	Errors         struct {
 		Timestamp int64 `json:"timestamp"`
 		Code      int   `json:"code"`
@@ -224,7 +230,11 @@ type rawCycloneState struct {
 
 // GetState returns the current decoded state of the robot.
 func (r *CycloneXT) GetState(ctx context.Context) (*CycloneState, error) {
-	shadow, err := r.zapi.GetShadow(ctx, r.session.IDToken, r.info.SerialNumber)
+	tok, err := r.session.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	shadow, err := r.zapi.GetShadow(ctx, tok, r.info.SerialNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -234,12 +244,20 @@ func (r *CycloneXT) GetState(ctx context.Context) (*CycloneState, error) {
 // GetRawShadow returns the full unparsed shadow for debugging or accessing
 // fields not yet covered by the typed API.
 func (r *CycloneXT) GetRawShadow(ctx context.Context) (*zodiacapi.ShadowState, error) {
-	return r.zapi.GetShadow(ctx, r.session.IDToken, r.info.SerialNumber)
+	tok, err := r.session.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r.zapi.GetShadow(ctx, tok, r.info.SerialNumber)
 }
 
 // GetFeatures lists the feature flags supported by this device.
 func (r *CycloneXT) GetFeatures(ctx context.Context) ([]string, error) {
-	resp, err := r.zapi.GetFeatures(ctx, r.session.IDToken, r.info.SerialNumber)
+	tok, err := r.session.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.zapi.GetFeatures(ctx, tok, r.info.SerialNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +278,11 @@ func (r *CycloneXT) setEquipment(ctx context.Context, fields map[string]any) err
 	desired := map[string]any{
 		"equipment": map[string]any{"robot.1": fields},
 	}
-	_, err := r.zapi.SetShadow(ctx, r.session.IDToken, r.info.SerialNumber, map[string]any{
+	tok, err := r.session.Token(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = r.zapi.SetShadow(ctx, tok, r.info.SerialNumber, map[string]any{
 		"state": map[string]any{"desired": desired},
 	})
 	return err
@@ -269,8 +291,12 @@ func (r *CycloneXT) setEquipment(ctx context.Context, fields map[string]any) err
 // Subscribe opens a WebSocket connection and streams state events to fn.
 // Blocks until ctx is cancelled or fn returns an error.
 func (r *CycloneXT) Subscribe(ctx context.Context, fn func(*ws.Envelope) error) error {
+	tok, err := r.session.Token(ctx)
+	if err != nil {
+		return err
+	}
 	wsc := &ws.Client{}
-	if err := wsc.Connect(ctx, r.session.IDToken); err != nil {
+	if err := wsc.Connect(ctx, tok); err != nil {
 		return fmt.Errorf("robot: subscribe: %w", err)
 	}
 	defer wsc.Close()

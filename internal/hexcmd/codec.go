@@ -160,11 +160,11 @@ func (s State) String() string {
 type ErrorCode byte
 
 const (
-	ErrorNone                 ErrorCode = 0x00
-	ErrorPumpMotor            ErrorCode = 0x04
-	ErrorDriveMotorRight      ErrorCode = 0x05
-	ErrorOutOfWater           ErrorCode = 0x08
-	ErrorCommunication        ErrorCode = 0x0A
+	ErrorNone            ErrorCode = 0x00
+	ErrorPumpMotor       ErrorCode = 0x04
+	ErrorDriveMotorRight ErrorCode = 0x05
+	ErrorOutOfWater      ErrorCode = 0x08
+	ErrorCommunication   ErrorCode = 0x0A
 )
 
 func (e ErrorCode) String() string {
@@ -188,12 +188,12 @@ func (e ErrorCode) String() string {
 type CleaningMode byte
 
 const (
-	CleaningModeFloorStandard        CleaningMode = 0x08
-	CleaningModeFloorHigh            CleaningMode = 0x09
-	CleaningModeFloorWallsStandard   CleaningMode = 0x0A
-	CleaningModeFloorWallsHigh       CleaningMode = 0x0B
-	CleaningModeWaterlineStandard    CleaningMode = 0x0C
-	CleaningModeWaterlineHigh        CleaningMode = 0x0D
+	CleaningModeFloorStandard      CleaningMode = 0x08
+	CleaningModeFloorHigh          CleaningMode = 0x09
+	CleaningModeFloorWallsStandard CleaningMode = 0x0A
+	CleaningModeFloorWallsHigh     CleaningMode = 0x0B
+	CleaningModeWaterlineStandard  CleaningMode = 0x0C
+	CleaningModeWaterlineHigh      CleaningMode = 0x0D
 )
 
 func (m CleaningMode) String() string {
@@ -217,13 +217,13 @@ func (m CleaningMode) String() string {
 
 // Status is the decoded device status.
 type Status struct {
-	State           State
-	Error           ErrorCode
-	CleaningMode    CleaningMode
-	CanisterFull    bool
-	MinutesLeft     int
-	UptimeMinutes   uint32
-	RuntimeMinutes  uint32
+	State          State
+	Error          ErrorCode
+	CleaningMode   CleaningMode
+	CanisterFull   bool
+	MinutesLeft    int
+	UptimeMinutes  uint32
+	RuntimeMinutes uint32
 }
 
 // DecodeStatus parses a status response hex string.

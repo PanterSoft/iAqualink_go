@@ -52,6 +52,149 @@ Authentication uses the `IdToken` JWT from the Cognito OAuth flow.
 
 ---
 
+### Layer 2b — Zodiac heat pumps (`zs500`)
+
+**Status: read + setpoint write confirmed against hardware (Z550iQ-MD4, fw 13.7.0)**
+
+The `zs500` family (Z550iQ / ZS500 pool heat pumps) is served by the Zodiac API
+but **not** on the same routes as the robots. Probed with a valid `IdToken`:
+
+| Endpoint | Result |
+|---|---|
+| `GET /devices/v1/{sn}/shadow` | **200 — the only way to read state** |
+| `POST /devices/v1/{sn}/shadow` | **200 — accepts `desired`, echoes it back** |
+| `GET /devices/v2/{sn}/shadow` | 400 `request is invalid; missing signature` |
+| `GET /devices/v2/{sn}/info` | 400 `missing signature` |
+| `GET /devices/v2/{sn}/features` | 500 `Cannot read properties of null` |
+| `GET /devices/v2/{sn}/site` | 200 `{"time_zone":"+02:00","daylight_savings":1}` |
+| `GET /devices/v1/{sn}/{info,features,ota,schedule,settings}` | 403 — route does not exist |
+
+Note the version inversion versus cyclonext: **shadow is v1, site is v2.** The
+403s are API Gateway rejecting unrouted paths, not authorization failures.
+
+The WebSocket (`wss://prod-socket.zodiac-io.com/devices`) accepts the
+connection and the `subscribe` frame but never sends anything back for this
+device, with `userId` as either a string or a number. **Poll the shadow
+instead.**
+
+#### Equipment block `hp_0`
+
+Temperatures are **tenths of a degree Celsius** (`300` = 30.0 °C).
+
+| Field | Meaning | Confidence |
+|---|---|---|
+| `sn` | heat pump's own serial (≠ the connectivity module's) | confirmed |
+| `et` / `md` / `hs` | `HEAT_PUMP` / `MD4` / `4 kW` | confirmed |
+| `vr`, `cmpVr`, `fanVr` | firmware versions | confirmed |
+| `tsp` | target setpoint, tenths °C | confirmed (writable) |
+| `sns_1` / `sns_2` | `{type: water\|air, state, value}` — match on `type`, not slot | confirmed |
+| `fan` | fan speed, rpm | confirmed |
+| `cmprSpd` | compressor speed; 0 = idle | confirmed |
+| `errorCode` | `"0"` when healthy — a *string*, not empty | confirmed |
+| `led` | 0/1 panel LED | confirmed |
+| `state` | power: `1` on, `0` off | confirmed |
+| `st` | mode: `0` Boost, `1` Eco, `2` Smart | confirmed |
+| `cl` | cooling **permitted**: `1` may cool, `0` heat only | confirmed |
+| `status` | `0` off, `1` idle, `2` active (fan/compressor running) | confirmed |
+| `hp` | heating priority per the device owner; could not be exercised | **unconfirmed** |
+| `reason` | `6` active, `3` ramping down, `8` stopped/idle, `0` transient | partly confirmed |
+| `debug` | reboot count, mqtt disconnects, per-task stack usage | confirmed |
+
+Writes take the same envelope as the robots:
+
+```json
+POST /devices/v1/{sn}/shadow
+{"state":{"desired":{"equipment":{"hp_0":{"tsp":285}}}}}
+```
+
+The response echoes `desired` plus a server-generated `clientToken`
+(`REQ-lBvgm6pO`). `desired` is consumed by the device and reads back as `null`
+on the next GET, so confirm a write by polling `reported`.
+
+#### How the mapping was established
+
+No mitmproxy needed. `iaqualinkctl diff <serial>` polls the shadow and prints
+only changed fields; the owner drove the unit from the iAqualink app while it
+recorded, and each action showed up as an isolated diff:
+
+Beware of rate limiting while attributing diffs: two consecutive 429s opened a
+70-second blind window that merged the "power on" and "Eco" actions into a
+single diff cluster, which initially produced the wrong conclusion that
+powering on resets the mode to Eco. A later API power-cycle disproved it — the
+mode is preserved. Poll no faster than 10 s and leave a clear gap between
+actions.
+
+| App action | Shadow change |
+|---|---|
+| power off | `state 1→0`, `status 2→0` (compressor coasted to 0 over ~70 s) |
+| power on | `state 0→1`, `status 0→1` |
+| Eco | `st 0→1` |
+| Cooling allowed on, then off | `cl 0→1`, then `cl 1→0` |
+| Smart | `st 1→2` |
+| Boost | `st 2→0`, compressor ramps to 100 |
+
+Note the API rate-limits at roughly **one request per 10 s** (HTTP 429 at 4 s).
+
+#### Confirmed writes
+
+The desired-side field names match the reported-side names. Each of these was
+written through `POST /devices/v1/{sn}/shadow` and observed landing in
+`reported` within ~14 s, then restored:
+
+| Field | Written | Result |
+|---|---|---|
+| `tsp` | 300 → 290 → 300 | setpoint tracked the write |
+| `st` | 0 → 2 → 0 | mode boost → smart → boost |
+| `cl` | 0 → 1 → 0 | cooling permitted, then heat-only again |
+| `st` | 0 → 1 → 0 | mode boost → eco → boost |
+| `state` | 1 → 0 → 1 | power off, held ~3 min, on again |
+
+#### Deadband
+
+Per the device owner, the unit applies a **2 °C hysteresis window** around the
+setpoint so it does not short-cycle. This matters for anyone driving it: a
+setpoint write inside that window produces **no state change at all**, and a
+unit that has just stopped will not restart until the water drifts past the
+window. Do not treat "wrote `tsp`, nothing happened" as a failed write —
+confirm the write by reading back `tsp`, not by watching the compressor.
+
+#### Cooling — flag confirmed, cycle NOT observed
+
+Setting `cl=1` with `tsp` (27.0 °C) below water (28.9 °C) made the unit **stop
+heating**, it did not start cooling:
+
+```
+cmprSpd 100 → 72 → 50 → 29 → 0     status 2 → 1     reason 6 → 3 → 8
+```
+
+Lowering `tsp` further to 25.5 °C did not start a compressor either, within a
+~70 s window. That window is too short to conclude anything: the compressor had
+just spun down and heat pumps typically enforce a multi-minute anti-restart
+delay. **Whether `cl=1` actually produces a cooling cycle on this unit is still
+unverified** — all that is confirmed is that the flag reads and writes.
+
+`cl` is a permission, not a mode selector. The unit always drives toward
+`tsp`; with `cl=1` it may run the compressor in reverse to cool when the water
+is *above* `tsp`, and with `cl=0` it only heats and idles once warm enough.
+Both toggles above were made with `tsp` above the water temperature, so no
+cooling cycle actually started — only the flag was observed.
+
+Power-off timing: `state` and `status` flip immediately, but the compressor
+coasts down over ~90 s (100 → 93 → 72 → 0) with the fan stopping last. On
+power-up the unit reports `status 1` (idle) for ~60 s before the fan restarts
+and it returns to `status 2`. **The mode is preserved across a power cycle.**
+
+**Open gaps:**
+- `hp` (heating priority) — not operable on the reference unit.
+- Setpoint limits — this library rejects outside 5–40 °C, which is a guess.
+- Scheduling (no route found on this account).
+- Whether a shadow write can start the unit as a side effect. Observed once:
+  after writing the already-current `tsp`, the unit moved idle → fan → compressor
+  within a few minutes. Setpoint (30.0) was above water temp (29.5), so a heating
+  demand already existed and causation is **not** established.
+
+---
+
 ### Layer 3 — Zodiac WebSocket API (`prod-socket.zodiac-io.com`)
 
 **Status: partially documented**
@@ -114,6 +257,7 @@ Follow this workflow to document a new API endpoint or command:
 
 Prioritize these unknown areas:
 
+- [ ] **`zs500` — confirm `state`/`st`/`cl` are writable, not just readable**
 - [ ] `GET /devices/v2/{sn}/info` — open the device info screen in the app
 - [ ] Pool/spa controller (`aqd` device type) — any control operation
 - [ ] `exo` chlorinator shadow state — set the production level
@@ -158,7 +302,7 @@ These values appear to be hardcoded in the mobile app and are required for all A
 | API key | `EOOEMOW4YR6QNB07` | All legacy iAqualink + Zodiac login calls |
 | iAqualink base | `https://r-api.iaqualink.net` | Legacy REST API |
 | Zodiac base | `https://prod.zodiac-io.com` | Zodiac REST API |
-| WebSocket base | `wss://prod-socket.zodiac-io.com/devices` | Real-time streaming |
+| WebSocket base | `wss://prod-socket.zodiac-io.com/devices` | Real-time streaming (not used by `zs500`) |
 | AWS IoT | `a1zi08qpbrtjyq-ats.iot.us-east-1.amazonaws.com` | MQTT (undocumented) |
 
 ---

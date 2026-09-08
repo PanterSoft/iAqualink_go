@@ -11,9 +11,13 @@
 //
 // # Token refresh
 //
-// The OAuth ID token expires after roughly one hour. Client.Session() checks
-// expiry on every call and transparently refreshes before returning. No
-// manual token management is needed.
+// The OAuth ID token expires after roughly one hour. The Session refreshes
+// itself whenever a token is needed, so the same *Session can be handed to
+// long-lived robot or pool objects without manual token management.
+//
+// A session can be persisted with json.Marshal and restored later with
+// SessionFromJSON + NewClientFromSession, so users don't have to re-enter
+// their password on every application start.
 //
 // # Reverse engineering
 //
@@ -21,49 +25,42 @@
 // for the methodology used and instructions on capturing new traffic.
 package iaqualink
 
-import (
-	"context"
-	"sync"
-)
+import "context"
 
-// Client is the top-level iAqualink client. It manages the session lifecycle
-// and automatically refreshes the OAuth token before it expires.
+// Client is the top-level iAqualink client.
 // Client is safe for concurrent use.
 type Client struct {
-	email   string
 	session *Session
-	mu      sync.Mutex
 }
 
 // NewClient authenticates and returns a ready-to-use Client.
-// Subsequent calls to Session() will transparently refresh the token as needed.
 func NewClient(ctx context.Context, email, password string) (*Client, error) {
 	s, err := Login(ctx, email, password)
 	if err != nil {
 		return nil, err
 	}
 	s.Email = email
-	return &Client{email: email, session: s}, nil
+	return &Client{session: s}, nil
 }
 
-// Session returns the current session, refreshing the token first if it is
-// within 60 seconds of expiry. Callers should not cache the returned pointer
-// across calls — always call Session() to get a fresh reference.
-func (c *Client) Session() *Session {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.session
-}
-
-// EnsureFresh checks expiry and refreshes in the background if needed.
-// Call before any operation that requires a valid token.
-func (c *Client) EnsureFresh(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.session.needsRefresh() {
-		return nil
+// NewClientFromSession wraps a session restored with SessionFromJSON.
+func NewClientFromSession(s *Session) (*Client, error) {
+	if s == nil || s.RefreshToken == "" {
+		return nil, ErrNotAuthenticated
 	}
-	return Refresh(ctx, c.session, c.email)
+	return &Client{session: s}, nil
+}
+
+// Session returns the session. It refreshes its own token on use, so the
+// pointer is safe to hold on to.
+func (c *Client) Session() *Session { return c.session }
+
+// EnsureFresh refreshes the token now if it is close to expiry. Calling it is
+// optional — every token read refreshes as needed — but it lets callers
+// surface an authentication failure up front.
+func (c *Client) EnsureFresh(ctx context.Context) error {
+	_, err := c.session.Token(ctx)
+	return err
 }
 
 // ListDevices returns all devices registered to the account, refreshing the

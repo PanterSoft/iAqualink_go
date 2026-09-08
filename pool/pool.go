@@ -43,6 +43,9 @@ func New(info iaqualink.DeviceInfo, s *iaqualink.Session) (*Controller, error) {
 	default:
 		return nil, fmt.Errorf("%w: %q is not a known pool controller type", iaqualink.ErrUnsupportedDevice, info.DeviceType)
 	}
+	if s == nil {
+		return nil, iaqualink.ErrNotAuthenticated
+	}
 	return &Controller{info: info, session: s, api: iarapi.New()}, nil
 }
 

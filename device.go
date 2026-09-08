@@ -8,11 +8,15 @@ import (
 	"github.com/PanterSoft/iAqualink_go/internal/iarapi"
 )
 
+// iarBase is the legacy API endpoint; overridden in tests.
+var iarBase = iarapi.DefaultBase
+
 // DeviceType constants for known device families.
 const (
-	DeviceTypeCycloneXT = "cyclonext"  // Zodiac Voyager and similar robot cleaners
-	DeviceTypeI2DRobot  = "i2d_robot"  // Polaris IQ series robot cleaners
-	DeviceTypeEXO       = "exo"        // Chlorinator
+	DeviceTypeCycloneXT = "cyclonext" // Zodiac Voyager and similar robot cleaners
+	DeviceTypeI2DRobot  = "i2d_robot" // Polaris IQ series robot cleaners
+	DeviceTypeEXO       = "exo"       // Chlorinator
+	DeviceTypeZS500     = "zs500"     // Zodiac Z550iQ / ZS500 series heat pump
 )
 
 // DeviceInfo holds metadata about a registered device.
@@ -41,6 +45,7 @@ func ListDevices(ctx context.Context, s *Session) ([]DeviceInfo, error) {
 		return nil, ErrNotAuthenticated
 	}
 	c := iarapi.New()
+	c.Base = iarBase
 	raw, err := c.ListDevices(ctx, s.UserID, s.AuthenticationToken)
 	if err != nil {
 		return nil, fmt.Errorf("iaqualink: list devices: %w", err)

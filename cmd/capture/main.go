@@ -14,6 +14,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -97,8 +98,10 @@ func processStream(r io.Reader) error {
 		return nil
 	}
 
-	// Fall back to newline-delimited JSON entries.
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	// Fall back to newline-delimited JSON entries. Shadow and device lines can
+	// be far larger than the 64 KB default token size.
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 0, 64*1024), 16<<20)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -152,26 +155,27 @@ func tryDecodeResponse(reqURL, body string) string {
 		if err := json.Unmarshal([]byte(body), &cr); err == nil && cr.Command.Response != "" {
 			hexResp := cr.Command.Response
 			opcode, err := hexcmd.ResponseOpcode(hexResp)
-			if err == nil {
-				switch opcode {
-				case hexcmd.ResponseCodeStatus:
-					if s, err := hexcmd.DecodeStatus(hexResp); err == nil {
-						return fmt.Sprintf("STATUS: state=%s error=%s mode=%s minutesLeft=%d canisterFull=%v",
-							s.State, s.Error, s.CleaningMode, s.MinutesLeft, s.CanisterFull)
-					}
-				case hexcmd.ResponseCodeSchedule:
-					if sched, err := hexcmd.DecodeSchedule(hexResp); err == nil {
-						var days []string
-						for i, d := range sched.Days {
-							if !d.Disabled() {
-								days = append(days, fmt.Sprintf("%s %02d:%02d", hexcmd.DayNames[i], d.Hour, d.Minute))
-							}
+			if err != nil {
+				return fmt.Sprintf("HEX (unparsable opcode: %v): %s", err, hexResp)
+			}
+			switch opcode {
+			case hexcmd.ResponseCodeStatus:
+				if s, err := hexcmd.DecodeStatus(hexResp); err == nil {
+					return fmt.Sprintf("STATUS: state=%s error=%s mode=%s minutesLeft=%d canisterFull=%v",
+						s.State, s.Error, s.CleaningMode, s.MinutesLeft, s.CanisterFull)
+				}
+			case hexcmd.ResponseCodeSchedule:
+				if sched, err := hexcmd.DecodeSchedule(hexResp); err == nil {
+					var days []string
+					for i, d := range sched.Days {
+						if !d.Disabled() {
+							days = append(days, fmt.Sprintf("%s %02d:%02d", hexcmd.DayNames[i], d.Hour, d.Minute))
 						}
-						if len(days) == 0 {
-							return "SCHEDULE: no days scheduled"
-						}
-						return fmt.Sprintf("SCHEDULE: %s", strings.Join(days, ", "))
 					}
+					if len(days) == 0 {
+						return "SCHEDULE: no days scheduled"
+					}
+					return fmt.Sprintf("SCHEDULE: %s", strings.Join(days, ", "))
 				}
 			}
 			return fmt.Sprintf("HEX (opcode=0x%02X): %s", opcode, hexResp)
@@ -180,32 +184,61 @@ func tryDecodeResponse(reqURL, body string) string {
 
 	var v any
 	if err := json.Unmarshal([]byte(body), &v); err == nil {
-		pretty, _ := json.MarshalIndent(v, "     ", "  ")
+		pretty, _ := json.MarshalIndent(redact(v), "     ", "  ")
 		return string(pretty)
 	}
 	return body
 }
 
-var sensitiveKeys = map[string]bool{
-	"password":             true,
-	"authentication_token": true,
-	"api_key":              true,
+// sensitiveSubstrings match (case-insensitively) any JSON key or query
+// parameter whose value must never be printed. Substring matching is
+// deliberate: the APIs use many spellings (IdToken, id_token, RefreshToken,
+// authentication_token, SecretKey, ...) and a missed one leaks a credential.
+var sensitiveSubstrings = []string{
+	"password",
+	"token",
+	"secret",
+	"credential",
+	"api_key",
+	"apikey",
+	"accesskey",
+	"session",
 }
 
 func isSensitive(key string) bool {
-	return sensitiveKeys[strings.ToLower(key)]
+	k := strings.ToLower(key)
+	for _, s := range sensitiveSubstrings {
+		if strings.Contains(k, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// redact walks decoded JSON and replaces every sensitive value in place.
+func redact(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			if isSensitive(k) {
+				t[k] = "[redacted]"
+			} else {
+				t[k] = redact(val)
+			}
+		}
+	case []any:
+		for i, val := range t {
+			t[i] = redact(val)
+		}
+	}
+	return v
 }
 
 func sanitizeJSON(s string) string {
-	var v map[string]any
+	var v any
 	if err := json.Unmarshal([]byte(s), &v); err != nil {
 		return s
 	}
-	for _, key := range []string{"password", "apiKey", "api_key", "authentication_token"} {
-		if _, ok := v[key]; ok {
-			v[key] = "[redacted]"
-		}
-	}
-	b, _ := json.Marshal(v)
+	b, _ := json.Marshal(redact(v))
 	return string(b)
 }

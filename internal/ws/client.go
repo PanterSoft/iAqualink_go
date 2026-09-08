@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -46,6 +47,9 @@ func (c *Client) Connect(ctx context.Context, idToken string) error {
 	return nil
 }
 
+// errNotConnected is returned when a method is called before Connect succeeded.
+var errNotConnected = errors.New("ws: not connected")
+
 // Close gracefully closes the connection.
 func (c *Client) Close() error {
 	if c.conn == nil {
@@ -58,11 +62,11 @@ func (c *Client) Close() error {
 
 // SubscribeRequest asks the server to stream state for a device.
 type SubscribeRequest struct {
-	Action    string          `json:"action"`
-	Version   int             `json:"version"`
-	Namespace string          `json:"namespace"`
-	Service   string          `json:"service"`
-	Target    string          `json:"target"`
+	Action    string           `json:"action"`
+	Version   int              `json:"version"`
+	Namespace string           `json:"namespace"`
+	Service   string           `json:"service"`
+	Target    string           `json:"target"`
 	Payload   SubscribePayload `json:"payload"`
 }
 
@@ -79,6 +83,9 @@ func (c *Client) Subscribe(ctx context.Context, userID, deviceSerial string) err
 		Service:   "Authorization",
 		Target:    deviceSerial,
 		Payload:   SubscribePayload{UserID: userID},
+	}
+	if c.conn == nil {
+		return errNotConnected
 	}
 	return wsjson.Write(ctx, c.conn, msg)
 }
@@ -101,6 +108,9 @@ type SetStatePayload struct {
 // SetState pushes a desired-state update. namespace is the device type
 // (e.g. "cyclonext"). state should be {"desired": {"equipment": {...}}}.
 func (c *Client) SetState(ctx context.Context, userID, deviceSerial, namespace string, desired map[string]any) error {
+	if c.conn == nil {
+		return errNotConnected
+	}
 	token, err := newClientToken(userID)
 	if err != nil {
 		return fmt.Errorf("ws: generate client token: %w", err)
@@ -133,6 +143,9 @@ type Envelope struct {
 
 // ReadMessage reads the next message from the server.
 func (c *Client) ReadMessage(ctx context.Context) (*Envelope, error) {
+	if c.conn == nil {
+		return nil, errNotConnected
+	}
 	var env Envelope
 	if err := wsjson.Read(ctx, c.conn, &env); err != nil {
 		return nil, fmt.Errorf("ws: read: %w", err)
