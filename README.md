@@ -64,6 +64,15 @@ iaqualinkctl cooling <serial> on|off
 iaqualinkctl on|off  <serial>
 ```
 
+Instead of `.env`, the login can come from Bitwarden through
+[fnox](https://fnox.jdx.dev) (`fnox.toml`, vault item `iaqualink`):
+
+```sh
+export BITWARDENCLI_APPDATA_DIR="$HOME/Library/Application Support/Bitwarden CLI personal" # macOS
+export BW_SESSION="$(bw unlock --raw)" # first time on a device: bw login
+fnox exec -- iaqualinkctl login
+```
+
 Reverse-engineering aids: `shadow` (raw JSON), `diff <serial> [seconds]` (poll
 and print only what changed), `features`.
 

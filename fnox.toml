@@ -1,0 +1,10 @@
+# Safe to commit: only names of vault items, no values.
+if_missing = "error" # locked vault: stop, do not fall back to .env
+
+[providers.bitwarden]
+type = "bitwarden"
+profile = "personal" # own CLI login, separate from other Bitwarden accounts
+
+[secrets]
+IAQUALINK_EMAIL = { provider = "bitwarden", value = "iaqualink/username" }
+IAQUALINK_PASSWORD = { provider = "bitwarden", value = "iaqualink/password" }
