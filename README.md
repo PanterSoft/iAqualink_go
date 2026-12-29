@@ -81,3 +81,7 @@ the tool for finding it.
 
 Not affiliated with or endorsed by Zodiac / Fluidra. Use at your own risk;
 writing bad values to pool equipment can damage it.
+
+## License
+
+[MIT](LICENSE)
